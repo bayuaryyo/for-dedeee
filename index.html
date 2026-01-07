@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Saturnus Memory - For Dede Lia</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: sans-serif; }
+        #canvas-container { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; }
+        .input_video { display: none; }
+        
+        #ui-layer {
+            position: absolute; top: 20px; left: 20px; z-index: 10;
+            display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+        }
+        .guide-item {
+            font-size: 1rem; color: rgba(255, 255, 255, 0.4);
+            display: flex; align-items: center; gap: 10px; font-family: monospace;
+        }
+
+        #tools-container {
+            position: absolute; bottom: 30px; left: 20px; z-index: 100;
+            background: rgba(255, 255, 255, 0.05); padding: 15px; border-radius: 12px;
+            backdrop-filter: blur(5px); border: 1px solid rgba(255, 255, 255, 0.1);
+            color: rgba(255, 219, 77, 0.8); font-family: monospace;
+            display: flex; flex-direction: column; gap: 10px;
+        }
+        .tool-group { display: flex; flex-direction: column; }
+        input[type="range"] { width: 150px; cursor: pointer; accent-color: #ffdb4d; }
+
+        /* Musik UI - Fixed */
+        #music-btn {
+            position: absolute; top: 20px; right: 20px; z-index: 100;
+            background: rgba(255, 219, 77, 0.2); padding: 12px 24px; border-radius: 50px;
+            border: 2px solid #ffdb4d; color: #ffdb4d; font-weight: bold;
+            cursor: pointer; font-family: monospace; transition: 0.3s;
+        }
+        #music-btn:hover { background: #ffdb4d; color: #000; }
+
+        #signature {
+            position: absolute; bottom: 30px; right: 40px; z-index: 10;
+            color: rgba(255, 219, 77, 0.6); font-family: 'Courier New', monospace;
+            font-size: 1rem; letter-spacing: 3px; font-weight: bold; text-transform: uppercase;
+        }
+
+        #loader {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            color: #ffdb4d; z-index: 20; font-family: monospace;
+        }
+    </style>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div class="guide-item">🖐 SATURNUS + image</div>
+        <div class="guide-item">✊ HEART</div>
+        <div class="guide-item">✌️ I ❤️ U</div>
+        <div class="guide-item">🤟 MAS SAYANG DEDE</div>
+    </div>
+
+    <button id="music-btn">🎵 PLAY MUSIC</button>
+    <audio id="bgMusic" loop preload="auto">
+        <source src="musik.mp3" type="audio/mpeg">
+    </audio>
+
+    <div id="tools-container">
+        <div class="tool-group"><label>🔭 VIEW DISTANCE</label><input type="range" id="zoomRange" min="5" max="45" value="18"></div>
+        <div class="tool-group"><label>✨ PARTICLE SIZE</label><input type="range" id="sizeRange" min="0.5" max="8.0" step="0.1" value="2.8"></div>
+        <div class="tool-group"><label>🌌 PARTICLE COUNT</label><input type="range" id="countRange" min="1000" max="60000" step="1000" value="45000"></div>
+    </div>
+
+    <div id="signature">from Mas Bayu</div>
+    <div id="loader">LOADING GALAXY...</div>
+
+    <div id="canvas-container"></div>
+    <video class="input_video"></video>
+
+    <script type="module">
+        import * as THREE from 'three';
+        const THREE_AS = THREE; 
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        let scene, camera, renderer, material, points, stars, photoGroup, controls;
+        let currentWeights = { w1: 0, w2: 0, w3: 0 }; 
+        let targetWeights = { w1: 0, w2: 0, w3: 0 };
+        let targetHandPos = new THREE_AS.Vector3(0, 0, 0);
+
+        const MAX_POINTS = 60000;
+        const TILT_Z = 0.5;
+        const TILT_Y = 0.3;
+
+        // Logic Musik
+        const audio = document.getElementById('bgMusic');
+        const btn = document.getElementById('music-btn');
+        btn.addEventListener('click', () => {
+            if (audio.paused) {
+                audio.play().catch(e => console.error("Gagal putar musik:", e));
+                btn.innerText = "⏸ PAUSE MUSIC";
+            } else {
+                audio.pause();
+                btn.innerText = "🎵 PLAY MUSIC";
+            }
+        });
+
+        function initThree() {
+            scene = new THREE_AS.Scene();
+            camera = new THREE_AS.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = 18; 
+
+            renderer = new THREE_AS.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableRotate = true;
+
+            photoGroup = new THREE_AS.Group();
+            scene.add(photoGroup);
+
+            createStars(); 
+            createParticles();
+            addPhotoWithFrames();
+            setupMediaPipe(); 
+            
+            document.getElementById('zoomRange').addEventListener('input', (e) => { camera.position.z = e.target.value; });
+            document.getElementById('sizeRange').addEventListener('input', (e) => { material.uniforms.uPointSize.value = parseFloat(e.target.value); });
+            document.getElementById('countRange').addEventListener('input', (e) => { points.geometry.setDrawRange(0, parseInt(e.target.value)); });
+
+            animate();
+        }
+
+        function createStars() {
+            const starGeo = new THREE_AS.BufferGeometry();
+            const pos = new Float32Array(6000 * 3);
+            for(let i=0; i<18000; i++) pos[i] = (Math.random() - 0.5) * 200;
+            starGeo.setAttribute('position', new THREE_AS.BufferAttribute(pos, 3));
+            stars = new THREE_AS.Points(starGeo, new THREE_AS.PointsMaterial({ color: 0xffffff, size: 0.1, transparent: true, opacity: 0.3 }));
+            scene.add(stars);
+        }
+
+        function getTextCoords(text, fontSize, scaleX) {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            canvas.width = 512; canvas.height = 256;
+            ctx.fillStyle = 'white'; ctx.font = `bold ${fontSize}px Arial`;
+            ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText(text, 256, 128);
+            const data = ctx.getImageData(0,0,512,256).data;
+            const coords = [];
+            for (let y=0; y<256; y+=4) {
+                for (let x=0; x<512; x+=4) {
+                    if (data[(y*512+x)*4] > 128) {
+                        coords.push({ x: (x/512)*scaleX - (scaleX/2), y: -((y/256)*4 - 2), z: 0 });
+                    }
+                }
+            }
+            return coords;
+        }
+
+        function createParticles() {
+            const geo = new THREE_AS.BufferGeometry();
+            const posBase = new Float32Array(MAX_POINTS * 3);
+            const posT1 = new Float32Array(MAX_POINTS * 3); 
+            const posHeart = new Float32Array(MAX_POINTS * 3); 
+            const posT3 = new Float32Array(MAX_POINTS * 3);
+
+            const t1Pts = getTextCoords("I ❤️ U", 110, 12);
+            const t3Pts = getTextCoords("MAS SAYANG DEDE", 50, 10);
+
+            for(let i=0; i<MAX_POINTS; i++) {
+                const i3 = i * 3;
+                let x, y, z;
+
+                if (i < MAX_POINTS * 0.5) { // Bola Saturnus
+                    const r = 3.2 * Math.cbrt(Math.random());
+                    const theta = Math.random() * 2 * Math.PI;
+                    const phi = Math.acos(2 * Math.random() - 1);
+                    x = r * Math.sin(phi) * Math.cos(theta);
+                    y = r * Math.sin(phi) * Math.sin(theta);
+                    z = r * Math.cos(phi);
+                } else { // Cincin
+                    const r = 4.5 + Math.random() * 3.0;
+                    const theta = Math.random() * 2 * Math.PI;
+                    x = r * Math.cos(theta);
+                    y = (Math.random() - 0.5) * 0.2;
+                    z = r * Math.sin(theta);
+                }
+
+                posBase[i3] = x; posBase[i3+1] = y; posBase[i3+2] = z;
+                const pt1 = t1Pts[i % t1Pts.length];
+                posT1[i3] = pt1.x; posT1[i3+1] = pt1.y; posT1[i3+2] = (Math.random()-0.5);
+                const t = Math.random() * Math.PI * 2;
+                posHeart[i3] = (16 * Math.pow(Math.sin(t), 3)) * 0.22;
+                posHeart[i3+1] = (13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t)) * 0.22;
+                posHeart[i3+2] = (Math.random()-0.5);
+                const pt3 = t3Pts[i % t3Pts.length];
+                posT3[i3] = pt3.x; posT3[i3+1] = pt3.y; posT3[i3+2] = (Math.random()-0.5);
+            }
+
+            geo.setAttribute('position', new THREE_AS.BufferAttribute(posBase, 3));
+            geo.setAttribute('aT1', new THREE_AS.BufferAttribute(posT1, 3));
+            geo.setAttribute('aHeart', new THREE_AS.BufferAttribute(posHeart, 3));
+            geo.setAttribute('aT3', new THREE_AS.BufferAttribute(posT3, 3));
+            geo.setDrawRange(0, 45000);
+
+            material = new THREE_AS.ShaderMaterial({
+                vertexShader: `
+                    uniform float uW1, uW2, uW3, uPointSize, uTime, uTiltZ;
+                    attribute vec3 aT1, aHeart, aT3;
+                    varying vec3 vCol;
+                    void main() {
+                        float wSat = max(0.0, 1.0 - (uW1+uW2+uW3));
+                        vec3 p = position;
+                        float angle = uTime * 0.4;
+                        float nx = p.x * cos(angle) - p.z * sin(angle);
+                        float nz = p.x * sin(angle) + p.z * cos(angle);
+                        vec3 rotPos = vec3(nx, p.y, nz);
+                        float fX = rotPos.x * cos(uTiltZ) - rotPos.y * sin(uTiltZ);
+                        float fY = rotPos.x * sin(uTiltZ) + rotPos.y * cos(uTiltZ);
+                        vec3 tiltedPos = vec3(fX, fY, rotPos.z);
+                        vec3 fPos = (tiltedPos * wSat) + (aT1 * uW1) + (aHeart * uW2) + (aT3 * uW3);
+                        vec4 mvPos = modelViewMatrix * vec4(fPos, 1.0);
+                        gl_Position = projectionMatrix * mvPos;
+                        gl_PointSize = uPointSize * (15.0 / -mvPos.z);
+                        vCol = mix(vec3(0.8, 0.6, 0.3), vec3(1.0, 0.2, 0.4), uW1+uW2+uW3);
+                    }
+                `,
+                fragmentShader: `varying vec3 vCol; void main() { if (distance(gl_PointCoord, vec2(0.5)) > 0.5) discard; gl_FragColor = vec4(vCol, 0.8); }`,
+                uniforms: { uW1:{value:0}, uW2:{value:0}, uW3:{value:0}, uPointSize:{value:2.8}, uTime:{value:0}, uTiltZ:{value:TILT_Z} },
+                transparent: true, blending: THREE_AS.AdditiveBlending, depthWrite: false
+            });
+            points = new THREE_AS.Points(geo, material);
+            scene.add(points);
+        }
+
+        function addPhotoWithFrames() {
+            const loader = new THREE_AS.TextureLoader();
+            const photoList = ['image1.jpeg', 'image2.jpeg', 'image3.jpeg', 'image.jpeg']; 
+            photoList.forEach((url, i) => {
+                const container = new THREE_AS.Group();
+                const frame = new THREE_AS.Mesh(new THREE_AS.PlaneGeometry(3.3, 3.3), new THREE_AS.MeshBasicMaterial({ color: 0xffdb4d, side: THREE_AS.DoubleSide }));
+                const photo = new THREE_AS.Mesh(new THREE_AS.PlaneGeometry(3.0, 3.0), new THREE_AS.MeshBasicMaterial({ map: loader.load(url), side: THREE_AS.DoubleSide, transparent: true }));
+                photo.position.z = 0.05;
+                container.add(frame);
+                container.add(photo);
+                const angle = (i / photoList.length) * Math.PI * 2;
+                container.position.set(Math.cos(angle) * 12, 0, Math.sin(angle) * 12);
+                photoGroup.add(container);
+            });
+        }
+
+        function setupMediaPipe() {
+            const video = document.querySelector('.input_video');
+            const hands = new window.Hands({locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
+            hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.6 });
+            hands.onResults(res => {
+                document.getElementById('loader').style.display = 'none';
+                if (res.multiHandLandmarks && res.multiHandLandmarks.length > 0) {
+                    const h = res.multiHandLandmarks[0];
+                    targetHandPos.set((0.5 - h[9].x)*15, (0.5 - h[9].y)*10, 0);
+                    const up = [h[8].y < h[6].y, h[12].y < h[10].y, h[16].y < h[14].y, h[20].y < h[18].y];
+                    const cnt = up.filter(v => v).length;
+                    targetWeights = { w1:0, w2:0, w3:0 };
+                    if (cnt === 2 && up[0] && up[1]) targetWeights.w1 = 1;
+                    else if (cnt <= 1) targetWeights.w2 = 1;
+                    else if (cnt === 3) targetWeights.w3 = 1;
+                }
+            });
+            new window.Camera(video, { onFrame: async () => await hands.send({image: video}), width: 640, height: 480 }).start();
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const l = 0.08;
+            currentWeights.w1 += (targetWeights.w1 - currentWeights.w1)*l;
+            currentWeights.w2 += (targetWeights.w2 - currentWeights.w2)*l;
+            currentWeights.w3 += (targetWeights.w3 - currentWeights.w3)*l;
+            if(stars) { stars.rotation.y += 0.0002; }
+            if(material) {
+                material.uniforms.uTime.value += 0.01;
+                material.uniforms.uW1.value = currentWeights.w1;
+                material.uniforms.uW2.value = currentWeights.w2;
+                material.uniforms.uW3.value = currentWeights.w3;
+            }
+            if(points) {
+                points.position.lerp(targetHandPos, 0.05);
+                photoGroup.position.copy(points.position);
+                const isPlanetMode = 1.0 - (currentWeights.w1 + currentWeights.w2 + currentWeights.w3);
+                photoGroup.visible = isPlanetMode > 0.1;
+                photoGroup.rotation.y += 0.002; 
+                photoGroup.children.forEach(c => {
+                    c.lookAt(camera.position);
+                    c.children[0].material.opacity = isPlanetMode;
+                    c.children[1].material.opacity = isPlanetMode;
+                });
+            }
+            renderer.render(scene, camera);
+        }
+        initThree();
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+</body>
+</html>
